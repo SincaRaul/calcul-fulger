@@ -293,6 +293,7 @@ button.vrow:disabled{cursor:default}
 .lc{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 .lc .eq{font-family:var(--f-display);font-weight:800;font-size:clamp(32px,10vw,50px);line-height:1.05;text-align:center;font-variant-numeric:tabular-nums}
 .lc .eq .ans{color:var(--pen);transition:filter .15s}
+.lc .eq s,.lc .eq .ans{white-space:nowrap}
 .lc .eq s{color:var(--warn);font-size:.55em;margin-right:.25em;text-decoration-thickness:3px;vertical-align:middle}
 .lc .steps{border:0;padding:0;background:none}
 .lc .row{line-height:1.95;font-size:clamp(18px,5vw,24px)}
@@ -318,6 +319,18 @@ input.name{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;bord
 .keys .k-zero{grid-column:1 / span 3;grid-row:4}
 .keys.nominus .k-minus{display:none}
 .keys.nominus .k-ok{grid-row:2 / span 3}
+/* calcule cu x: un rand in plus, sus, cu x, x², + si − */
+.keys .k-x{display:none}
+.keys.xk{grid-auto-rows:clamp(44px,6.3vh,62px);gap:7px}
+.keys.xk .k-x{display:grid;grid-row:1;background:var(--pen-soft);color:var(--pen)}
+.keys.xk .k-plus{font-size:30px}
+.keys.xk .k-minus{grid-row:1;background:var(--pen-soft);color:var(--pen)}
+.keys.xk .k-back{grid-row:2}
+.keys.xk .k-ok{grid-row:3 / span 3}
+.keys.xk .k-zero{grid-row:5}
+.xs .lvl{gap:6px}
+.xs .lvl .steps{padding-block:6px}
+.xs .lvl .row{line-height:1.75;font-size:clamp(18px,5.2vw,24px)}
 .keys.off{opacity:.35;pointer-events:none}
 .keys.ready .k-ok{box-shadow:0 3px 0 var(--pen-2),0 0 0 4px var(--pen-soft)}
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -512,6 +525,7 @@ input.name{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;bord
     <div class="stage" id="stage" aria-live="polite"></div>
     <div class="dock">
       <div class="keys nominus" id="keys">
+        <button type="button" data-k="x" class="k-x">x</button><button type="button" data-k="x2" class="k-x" aria-label="x la pătrat">x²</button><button type="button" data-k="plus" class="k-x k-plus" aria-label="Plus">+</button>
         <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
         <button type="button" data-k="back" class="k-fn k-back" aria-label="Șterge o cifră"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z" fill="none" stroke-width="2" stroke-linejoin="round"/><path d="m11.5 9.5 5 5m0-5-5 5" fill="none" stroke-width="2" stroke-linecap="round"/></svg></button>
         <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
@@ -971,6 +985,149 @@ function ordNegItem(form) {
      SL(ans, 'Acum cât face ' + a + ' ' + sg + ' ' + prod + '?', a + ' ' + sg + ' ' + prod + ' = ' + fmt(ans) + '.')], null, null);
 }
 
+/* ---- calcule cu x (profesorul, 2026-12-30) ----
+   Răspunsul e un text („2x + 6”), scris de elev cu tastele x și x². judge() îl compară algebric:
+   'ok' = același rezultat, dus până la capăt; 'part' = egal, dar neterminat (x + x în loc de 2x); 'no' = greșit.
+   it.traps = greșelile tipice ale calculului: [răspunsul greșit, explicația]. ---- */
+const X2 = 'x²';
+// Citește o expresie fără paranteze: c = coeficienții [liber, x, x²], n = câți termeni de fiecare fel. null = nu e o expresie.
+function parsePoly(s) {
+  const t = String(s).replace(/\s/g, '').replace(/−/g, '-'), c = [0, 0, 0], n = [0, 0, 0], re = /([+-]?)(\d*)(x²|x)?/y;
+  if (!t) return null;
+  while (re.lastIndex < t.length) {
+    const at = re.lastIndex, m = re.exec(t);
+    if (!m || (!m[2] && !m[3]) || (at && !m[1])) return null;
+    const d = m[3] === X2 ? 2 : (m[3] ? 1 : 0);
+    c[d] += (m[1] === '-' ? -1 : 1) * (m[2] ? Number(m[2]) : 1); n[d]++;
+  }
+  return { c, n };
+}
+// [liber, x, x²] scris ca pe foaie: [6, 2, 0] = „2x + 6”.
+function polyStr(c) {
+  let out = '';
+  for (let d = 2; d >= 0; d--) {
+    if (!c[d]) continue;
+    const a = Math.abs(c[d]), w = ['', 'x', X2][d], one = (a === 1 && d ? '' : a) + w;
+    out += out ? (c[d] < 0 ? ' ' + MINUS + ' ' : ' + ') + one : (c[d] < 0 ? MINUS : '') + one;
+  }
+  return out || '0';
+}
+const tx = n => polyStr([0, n, 0]), tx2 = n => polyStr([0, 0, n]);
+const polyEq = (a, b) => !!a && !!b && a.c.every((v, d) => v === b.c[d]);
+function judge(s, v) {
+  if (typeof v !== 'string') return parseInput(s) === v ? 'ok' : 'no';
+  const a = parsePoly(s);
+  if (!polyEq(a, parsePoly(v))) return 'no';
+  const zero = a.c.every(x => !x);
+  return a.n.every((k, d) => k <= 1 && (!k || a.c[d] || (zero && !d && !a.n[1] && !a.n[2]))) ? 'ok' : 'part';
+}
+// Întâi greșeala exactă; dacă nu e în listă, x² în plus sau în minus se vede oricum.
+function trapOf(it, s) {
+  const a = parsePoly(s), an = it.traps && parsePoly(it.ans); if (!a || !an) return '';
+  const t = it.traps.find(x => polyEq(a, parsePoly(x[0])));
+  if (t) return t[1];
+  if (a.c[2] && !an.c[2]) return 'x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.';
+  return an.c[2] && !a.c[2] ? 'x ' + DOT + ' x = x². Aici înmulțești x cu x.' : '';
+}
+// O capcană care dă din întâmplare chiar răspunsul corect nu e capcană.
+const mkx = (q, ans, rows, slots, traps) => Object.assign(mk(q, ans, rows, slots), { traps: traps.filter((x, i) => !polyEq(parsePoly(x[0]), parsePoly(ans)) && traps.findIndex(y => y[0] === x[0]) === i) });
+
+// 1 = x + x sau x + x + x, 2 = 3x + 2x, 3 = 5x − 2x, 4 = 2x + 3 + x.
+function xAddItem(form) {
+  if (!form) form = pick([1, 2, 2, 2, 3, 3, 3, 4, 4, 4]);
+  const a = rnd(1, 9), b = rnd(1, 9), c = rnd(2, 9);
+  if (form === 1) {
+    const n = rnd(2, 4), q = new Array(n).fill('x').join(' + '), ans = tx(n);
+    return mkx(q, ans, [['Câți x ai? ', { s: 0 }], ['Deci ' + q + ' = ', { s: 1 }]],
+      [SL(n, 'Numără de câte ori apare x.', 'x apare de ' + n + ' ori.'), SL(ans, 'Scrie câți x ai, apoi litera x.', 'De ' + n + ' ori x se scrie ' + ans + '.')],
+      [[tx2(1), 'Aici aduni. x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.'], [tx2(n), 'Aici aduni. x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.'], [String(n), 'Numeri câți x ai, dar litera x rămâne.'], ['x', 'Fiecare x înseamnă 1x. Numără-i pe toți.']]);
+  }
+  if (form === 4) {
+    const s = a + b, two = Math.random() < 0.4, d = two ? rnd(1, 9) : 0, q = tx(a) + ' + ' + c + ' + ' + tx(b) + (two ? ' + ' + d : ''), ans = polyStr([c + d, s, 0]);
+    const rows = [['Termenii cu x: ' + tx(a) + ' + ' + tx(b) + ' = ', { s: 0 }]], slots = [SL(tx(s), 'Aduni doar termenii cu x.', tx(a) + ' + ' + tx(b) + ' = ' + tx(s) + '.', 'Câți x ai? ' + a + ' + ' + b + '.')];
+    if (two) { rows.push(['Numerele fără x: ' + c + ' + ' + d + ' = ', { s: 1 }]); slots.push(SL(c + d, 'Acum aduni numerele fără x.', c + ' + ' + d + ' = ' + (c + d) + '.')); }
+    rows.push([q + ' = ', { s: slots.length }]);
+    slots.push(SL(ans, 'Scrie termenul cu x, apoi numărul. Rămân separate.', 'Termenul cu x și numărul rămân separate: ' + ans + '.'));
+    return mkx(q, ans, rows, slots, [[tx(s + c + d), 'Numărul fără x nu se adună cu termenii cu x. Rămâne separat.'], [String(s + c + d), 'Litera x nu dispare. Termenii cu x rămân cu x.'], [polyStr([c + d, 0, s]), 'Aduni termenii cu x, nu îi înmulțești. Rămâne x, nu x².'], [polyStr([c + d, Math.max(a, b), 0]), 'Ai doi termeni cu x. Adună-i pe amândoi.'], [polyStr([c + d, Math.min(a, b), 0]), 'Ai doi termeni cu x. Adună-i pe amândoi.']]);
+  }
+  const plus = form === 2, x = plus ? a : Math.max(a, b), y = plus ? b : Math.min(a, b), r = plus ? x + y : x - y, op = plus ? '+' : MINUS, q = tx(x) + ' ' + op + ' ' + tx(y), ans = tx(r);
+  const T = [[tx2(r), 'Numeri câți x ai. Rămâne x, nu x². x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.'], [String(r), 'Ai calculat bine câți x sunt, dar litera x rămâne.']];
+  if (y === 1 && !plus) T.push([String(x), 'Un x singur înseamnă 1x. Scazi un singur x, nu toți.']);
+  if (y === 1 && plus) T.push([tx(x), 'Un x singur înseamnă 1x. Adună-l și pe el.']);
+  if (!plus) T.push([tx(x + y), 'Aici scazi, nu aduni.']); else T.push([tx2(x * y), 'Aici aduni, nu înmulțești.'], [tx(x * y), 'Aici aduni, nu înmulțești.']);
+  if (!r) T.push(['x', 'Un x minus același x nu mai lasă nimic, adică 0.']);
+  return mkx(q, ans, [['Câți x: ' + x + ' ' + op + ' ' + y + ' = ', { s: 0 }], [q + ' = ', { s: 1 }]],
+    [SL(r, plus ? 'Câți x ai în total?' : 'Câți x rămân?', x + ' ' + op + ' ' + y + ' = ' + r + '.', x === 1 || y === 1 ? 'Un x singur înseamnă 1x.' : ''),
+     SL(ans, r ? 'Scrie câți x ai, apoi litera x.' : 'Nu mai rămâne niciun x. Cât e?', r ? 'Litera x rămâne: ' + ans + '.' : 'Nu mai rămâne niciun x, deci e 0.')], T);
+}
+// 1 = x · x, 2 = 2 · 3x, 3 = 2x · 3x, 4 = x · 5x.
+function xMulItem(form) {
+  if (!form) form = pick([1, 2, 2, 2, 3, 3, 3, 3, 4, 4]);
+  const a = rnd(2, 9), b = rnd(2, 9), S1 = 'x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.', S2 = 'x · x = x². Aici ai doi x înmulțiți.';
+  if (form === 1) return mkx('x ' + DOT + ' x', X2, [['x ' + DOT + ' x se scrie pe scurt ', { s: 0 }]],
+    [SL(X2, 'Cum scrii pe scurt x înmulțit cu x? Ai o tastă pentru asta.', 'x înmulțit cu x se scrie x² și se citește „x la pătrat”.', '5 ' + DOT + ' 5 se scrie 5². La fel e și cu x.')],
+    [[tx(2), '2x înseamnă x + x. Aici înmulțești x cu x.'], ['x', 'Sunt doi x înmulțiți între ei.']]);
+  if (form === 2) {
+    const flip = Math.random() < 0.3, q = flip ? tx(b) + ' ' + DOT + ' ' + a : a + ' ' + DOT + ' ' + tx(b), p = a * b, u = flip ? b + ' ' + DOT + ' ' + a : a + ' ' + DOT + ' ' + b;
+    return mkx(q, tx(p), [['Numerele: ' + u + ' = ', { s: 0 }], ['Litera x rămâne, deci ' + q + ' = ', { s: 1 }]],
+      [SL(p, 'Înmulțești numerele. Cât face ' + u + '?', u + ' = ' + p + '.'), SL(tx(p), 'E un singur x. Scrie-l lângă număr.', 'E un singur x, deci rămâne x: ' + tx(p) + '.')],
+      [[tx2(p), S1], [tx(a + b), 'Aici înmulțești numerele, nu le aduni.'], [String(p), 'Numerele sunt bine înmulțite, dar litera x rămâne.']]);
+  }
+  const one = form === 4, first = one ? 1 : a, p = first * b, q = tx(first) + ' ' + DOT + ' ' + tx(b), rows = [], slots = [];
+  if (!one) { rows.push(['Numerele: ' + a + ' ' + DOT + ' ' + b + ' = ', { s: 0 }]); slots.push(SL(p, 'Înmulțești numerele. Cât face ' + a + ' ' + DOT + ' ' + b + '?', a + ' ' + DOT + ' ' + b + ' = ' + p + '.')); }
+  rows.push(['Literele: x ' + DOT + ' x = ', { s: slots.length }]);
+  slots.push(CH(X2, [tx(2), X2], 'Înmulțești și literele. x înmulțit cu x e…', 'x ' + DOT + ' x = x².', '2x înseamnă x + x. Aici înmulțești.'));
+  rows.push([q + ' = ', { s: slots.length }]);
+  slots.push(SL(tx2(p), 'Scrie numărul, apoi x².', q + ' = ' + tx2(p) + '.'));
+  return mkx(q, tx2(p), rows, slots, [[tx(p), S2], [tx2(first + b), 'Aici înmulțești numerele, nu le aduni.'], [tx(first + b), 'Aici înmulțești, nu aduni.'], [String(p), 'Lipsesc literele. ' + S2]]);
+}
+// 1 = 2(x + 3), 2 = 3(x − 4), 3 = 2(3x + 5) sau 2(3x − 5).
+function xParItem(form) {
+  if (!form) form = pick([1, 1, 1, 2, 2, 3, 3]);
+  const a = rnd(2, 9), c = form === 3 ? rnd(2, 5) : 1, b = rnd(1, 9), sg = form === 1 || (form === 3 && Math.random() < 0.6) ? 1 : -1, op = sg > 0 ? '+' : MINUS;
+  const q = a + '(' + tx(c) + ' ' + op + ' ' + b + ')', A = a * c, P = sg * a * b, ans = polyStr([P, A, 0]), u = a + ' ' + DOT + ' ' + par(sg * b);
+  const T = [[polyStr([sg * b, A, 0]), 'Ai înmulțit doar primul termen. Și ' + b + ' se înmulțește cu ' + a + '.'], [polyStr([P, c, 0]), 'Și ' + tx(c) + ' se înmulțește cu ' + a + '.'],
+    [polyStr([P, 0, c]), a + ' înmulțit cu ' + tx(c) + ' dă ' + tx(A) + '. x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.'], [polyStr([P, 0, A]), 'x² înseamnă x ' + DOT + ' x. Aici nu înmulțești x cu x.'],
+    [polyStr([-P, A, 0]), 'Păstrezi semnul din paranteză: ' + op + '.'], [tx(A + P), 'Termenul cu x și numărul fără x rămân separate.'], [polyStr([sg * b + a, c, 0]), 'Numărul din fața parantezei înmulțește, nu se adună.']];
+  return mkx(q, ans, [[a + ' ' + DOT + ' ' + tx(c) + ' = ', { s: 0 }], [u + ' = ', { s: 1 }], [q + ' = ', { s: 2 }]],
+    [SL(tx(A), 'Înmulțești ' + a + ' cu primul termen, ' + tx(c) + '.', a + ' ' + DOT + ' ' + tx(c) + ' = ' + tx(A) + '.', 'Înmulțești numerele, iar x rămâne x.'),
+     SL(P, 'Acum înmulțești ' + a + ' și cu al doilea termen.', u + ' = ' + fmt(P) + '.', sg < 0 ? 'Plus înmulțit cu minus dă minus.' : ''),
+     SL(ans, 'Scrie cele două rezultate unul după altul, întâi cel cu x.', 'Le scrii unul după altul: ' + ans + '.')], T);
+}
+// 1 = x(x + 2), 2 = x(x − 5), 3 = 2x(x + 3).
+function xParXItem(form) {
+  if (!form) form = pick([1, 1, 1, 2, 2, 2, 3, 3, 3]);
+  const a = form === 3 ? rnd(2, 6) : 1, b = rnd(2, 9), sg = form === 2 ? -1 : 1, op = sg > 0 ? '+' : MINUS, f = tx(a);
+  const q = f + '(x ' + op + ' ' + b + ')', B1 = sg * a * b, ans = polyStr([0, B1, a]), u = f + ' ' + DOT + ' ' + par(sg * b);
+  const T = [[polyStr([sg * b, 0, a]), 'Ai înmulțit doar primul termen. Și ' + b + ' se înmulțește cu ' + f + '.'], [polyStr([B1, 0, a]), u + ' = ' + tx(B1) + '. Nu pierde litera x.'],
+    [tx2(a + B1), 'x² și x nu se adună între ei. Rămân doi termeni.'], [tx(2 * a + B1), 'x ' + DOT + ' x = x², nu 2x.'], [tx(a + B1), 'x ' + DOT + ' x = x², nu x.'], [polyStr([0, -B1, a]), 'Păstrezi semnul din paranteză: ' + op + '.']];
+  if (a > 1) T.push([polyStr([0, sg * b, a]), 'Și ' + b + ' se înmulțește cu tot ' + f + ', nu doar cu x.'], [polyStr([sg * b, 0, a]), 'Și ' + b + ' se înmulțește cu ' + f + '.'], [polyStr([0, B1, 1]), 'Numărul ' + a + ' înmulțește și primul termen.']);
+  return mkx(q, ans, [[f + ' ' + DOT + ' x = ', { s: 0 }], [u + ' = ', { s: 1 }], [q + ' = ', { s: 2 }]],
+    [SL(tx2(a), 'Înmulțești ' + f + ' cu primul termen, x.', f + ' ' + DOT + ' x = ' + tx2(a) + '.', 'x înmulțit cu x se scrie cu tasta x².'),
+     SL(tx(B1), 'Acum înmulțești ' + f + ' și cu al doilea termen.', u + ' = ' + tx(B1) + '.', (sg < 0 ? 'Plus înmulțit cu minus dă minus. Și ' : 'E un singur x, deci ') + 'litera x rămâne.'),
+     SL(ans, 'Scrie cele două rezultate. x² și x rămân separate.', 'x² și x nu se adună, deci rămâne ' + ans + '.')], T);
+}
+// 1 = −(x − 3), 2 = −(2x + 5), 3 = 7 − (x + 4).
+function xNegItem(form) {
+  if (!form) form = pick([1, 1, 1, 2, 2, 2, 3, 3]);
+  const all = 'Minusul din fața parantezei schimbă semnul fiecărui termen din ea.', one = 'Ai schimbat doar primul semn. ' + all;
+  if (form === 3) {
+    const b = rnd(1, 9), c = b + rnd(1, 9), q = c + ' ' + MINUS + ' (x + ' + b + ')', ans = (c - b) + ' ' + MINUS + ' x';
+    return mkx(q, ans, [['Fără paranteză: ' + c + ' ' + MINUS + ' x ', { s: 0 }, ' ' + b], ['Numerele: ' + c + ' ' + MINUS + ' ' + b + ' = ', { s: 1 }], [q + ' = ', { s: 2 }]],
+      [CH(MINUS, ['+', MINUS], 'Minusul schimbă fiecare semn din paranteză. Ce semn are acum ' + b + '?', 'Minusul schimbă și semnul lui ' + b + '.', all),
+       SL(c - b, 'Acum calculezi numerele fără x.', c + ' ' + MINUS + ' ' + b + ' = ' + (c - b) + '.'),
+       SL(ans, 'Scrie numărul și termenul cu x, cu semnul lui.', 'Rămân numărul și minus x: ' + ans + '.')],
+      [[polyStr([c + b, -1, 0]), one], [polyStr([c - b, 1, 0]), 'Minusul schimbă și semnul lui x.'], [polyStr([c + b, 1, 0]), all], [tx(c - b), 'Numărul și x rămân separate.'], [tx(-(c - b)), 'Numărul și x rămân separate.']]);
+  }
+  const a = form === 1 && Math.random() < 0.5 ? 1 : rnd(2, 9), b = rnd(1, 9), sg = form === 1 ? -1 : 1, op = sg > 0 ? '+' : MINUS, no = sg > 0 ? MINUS : '+';
+  const q = MINUS + '(' + tx(a) + ' ' + op + ' ' + b + ')', ans = polyStr([-sg * b, -a, 0]);
+  return mkx(q, ans, [['Primul termen: ', { s: 0 }], ['La ' + b + ', semnul ' + op + ' devine ', { s: 1 }], [q + ' = ', { s: 2 }]],
+    [SL(tx(-a), tx(a) + ' nu are semn în față, deci e cu plus. Schimbă-i semnul.', 'Plus devine minus: ' + tx(-a) + '.', 'Pui minus în fața lui ' + tx(a) + '.'),
+     CH(no, ['+', MINUS], 'Minusul din față schimbă și acest semn.', (sg > 0 ? 'Plus devine minus.' : 'Minus devine plus.'), all),
+     SL(ans, 'Scrie cei doi termeni, cu semnele noi.', 'Ambele semne s-au schimbat: ' + ans + '.')],
+    [[polyStr([sg * b, -a, 0]), one], [polyStr([-sg * b, a, 0]), 'Se schimbă și semnul lui ' + tx(a) + '.'], [polyStr([sg * b, a, 0]), all], [tx(-a - sg * b), 'Termenul cu x și numărul rămân separate.'], [tx(-a + sg * b), 'Termenul cu x și numărul rămân separate.']]);
+}
+
 /* ---- lumile și nivelurile ---- */
 const MUL_ORDER = [2, 4, 8, 9, 5, 3, 6, 7];
 const MUL_EX = { 2: '2 · 7 = 7 + 7', 4: '4 · 7: 7 → 14 → 28', 8: '8 · 7: 7 → 14 → 28 → 56', 9: '9 · 7 = 70 − 7', 5: '5 · 8: jumătate din 80', 3: '3 · 7 = 14 + 7', 6: '6 · 7 = 35 + 7', 7: '7 · 8 = 40 + 16' };
@@ -1046,13 +1203,27 @@ const WORLDS = [
       demos: () => [ordNegItem('par'), ordNegItem('prod')], test: () => [ordNegItem('par'), ordNegItem('prod')] },
     { id: 'ordB', name: 'Toate, amestecate', short: 'amestecate', boss: true, trophy: 'Stăpânul ordinii', ex: 'ca la itemul 1 de la examen', fast: 14000, rule: 'Nivelul final: calcule ca la itemul 1 de la Evaluarea Națională, amestecate.', mix: { ord1: 4, ord2: 4, ord3: 4, ord4: 4, ord5: 4 } },
   ] },
+  // Calcule cu x (profesorul, 2026-12-30): deschisă de la început, fără testul de pornire și fără sprint.
+  { id: 'x', name: 'Calcule cu x', tile: '2(x + 3)', levels: [
+    { id: 'x1', name: 'Adunăm și scădem', short: 'x + x', ex: '3x + 2x', fast: 9000, rule: 'x ține locul unui număr. x + x înseamnă de două ori x, adică 2x. Termenii cu x se adună între ei, iar numerele fără x se adună între ele. De exemplu, 2x + 3 + x = 3x + 3.', gen: xAddItem,
+      demos: () => [xAddItem(1), xAddItem(4)] },
+    { id: 'x2', name: 'Înmulțim', short: 'x · x', ex: '2x · 3x', fast: 9000, rule: 'Înmulțești numerele între ele și literele între ele, deci 2x · 3x = 6x². Nu încurca: x + x = 2x, dar x · x = x². Pentru x = 3, primul dă 6, iar al doilea dă 9.', gen: xMulItem,
+      demos: () => [xMulItem(2), xMulItem(3)] },
+    { id: 'x3', name: 'Paranteza cu număr', short: '2(x + 3)', ex: '2(x + 3)', fast: 14000, rule: '2(x + 3) înseamnă de două ori toată paranteza. Înmulțești 2 cu fiecare termen din ea. 2 · x = 2x și 2 · 3 = 6, deci 2(x + 3) = 2x + 6.', gen: xParItem,
+      demos: () => [xParItem(1), xParItem(2)] },
+    { id: 'x4', name: 'Paranteza cu x', short: 'x(x + 2)', ex: 'x(x + 2)', fast: 14000, rule: 'Și x se înmulțește cu fiecare termen din paranteză. x · x = x² și x · 2 = 2x, deci x(x + 2) = x² + 2x. Aici te oprești: x² și 2x nu se adună.', gen: xParXItem,
+      demos: () => [xParXItem(1), xParXItem(3)] },
+    { id: 'x5', name: 'Minus în față', short: '−(x − 3)', ex: '−(x − 3)', fast: 12000, rule: 'Minusul din fața parantezei schimbă semnul fiecărui termen din ea. De exemplu, −(x − 3) = −x + 3.', gen: xNegItem,
+      demos: () => [xNegItem(1), xNegItem(3)] },
+    { id: 'xB', name: 'Toate, amestecate', short: 'amestecate', boss: true, trophy: 'Stăpânul lui x', ex: 'toate tipurile', fast: 14000, rule: 'Nivelul final: toate tipurile, amestecate. La fiecare calcul te uiți întâi ce ai: adunare, înmulțire sau minus în fața parantezei.', mix: { x1: 4, x2: 4, x3: 5, x4: 3, x5: 4 } },
+  ] },
 ];
 /* Lumile, în ordinea hărții de dependențe (profesorul, 2026-10-14): înmulțirea cere adunările,
    împărțirea cere înmulțirea, numerele negative cer numerele mari și împărțirile; ordinea operațiilor cere negativele.
    O lume se deschide când lumile de dinainte au nivelul final cu 2 stele: GATE_OK corecte din 20, oricât de repede
    (profesorul, 2026-10-22: viteza dă a treia stea, nu deschide lumi). 3 stele = 19 corecte și 15 rapide. */
-const WORLD_NEEDS = { add: [], mul: ['add'], big: ['add'], div: ['mul'], neg: ['big', 'div'], ord: ['neg'] };
-const minusOK = wid => wid === 'neg' || wid === 'ord';   // tastatura are minus doar unde rezultatul poate fi negativ
+const WORLD_NEEDS = { add: [], mul: ['add'], big: ['add'], div: ['mul'], neg: ['big', 'div'], ord: ['neg'], x: [] };
+const minusOK = wid => wid === 'neg' || wid === 'ord' || wid === 'x';   // tastatura are minus doar unde rezultatul poate fi negativ
 const GATE_OK = 16;
 WORLDS.sort((a, b) => Object.keys(WORLD_NEEDS).indexOf(a.id) - Object.keys(WORLD_NEEDS).indexOf(b.id));
 const WORLDK = {}, LVK = {};
@@ -1329,7 +1500,8 @@ function recordLevel(L, ok, fast) {
 
 /* ---- testul de pornire: două calcule grele din fiecare nivel (2026-10-27; înainte era unul singur,
    iar un copil care știa jumătate din tabla lui 7 o primea „știută” o dată din două) ---- */
-function testList() { const out = []; WORLDS.forEach(w => w.levels.forEach((L, i) => { if (!L.boss) out.push({ wid: w.id, li: i }); })); return out; }
+const TEST_WORLDS = WORLDS.filter(w => w.id !== 'x');   // testul are deja 33 de tipuri
+function testList() { const out = []; TEST_WORLDS.forEach(w => w.levels.forEach((L, i) => { if (!L.boss) out.push({ wid: w.id, li: i }); })); return out; }
 const TEST_N = 2;
 // Cele două întrebări pentru un nivel, diferite între ele: din L.test, din calculele grele (L.hard) sau din nivel.
 function testPair(L) {
@@ -1427,7 +1599,7 @@ function reportText() {
     const res = S.test.res;
     out.push('');
     out.push('Testul de pornire (' + niceDate(S.test.date) + '):');
-    WORLDS.forEach(w => {
+    TEST_WORLDS.forEach(w => {
       const ls = w.levels.filter(L => !L.boss), g = v => ls.filter(L => (res[L.id] || '-') === v).map(L => L.short), parts = [];
       if (g('k').length) parts.push('știe ' + g('k').join(', '));
       if (g('s').length) parts.push('încet ' + g('s').join(', '));
@@ -1496,7 +1668,7 @@ if (!HAS_DOM) {
   globalThis.CF = { FAM, FAMK, trickOf, mulHelp, divHelp, addHelp, subHelp, famQuestion, buildFamRound, assemble, famUpdate, famTeach, mulXY, nbCands, nbFirst, nbBridge, nbSteps,
     WORLDS, WORLDK, LVK, levelPlan, starsFor, isUnlocked, nextLevel, learnLevel, ctaPick, worldStars, testList, testVerdict, testPair, mergeTest, applyTest, reportText,
     WORLD_NEEDS, worldOpen, worldPassed, recordLevel, logAns, fastOf, practiceItems, PRACTICE_N, testKnows: wid => testKnows(wid),
-    sprintItems, sprintOpen, sprintsOpen, sprintNeeded, sprintRecord, dailyLevels, repair,
+    judge, parsePoly, polyStr, trapOf, sprintItems, sprintOpen, sprintsOpen, sprintNeeded, sprintRecord, dailyLevels, repair,
     blankState, levelOf, rankName, nr, SPRINT, repCode, repNorm, dayIdx, dayKey, dailyPlan, DAILY_N, getS: () => S, setS: v => { S = v; }, setAdmin: v => { ADMIN = v; } };
   return;
 }
@@ -1694,7 +1866,7 @@ let toastT = 0;
 function toast(msg) { el.toast.textContent = msg; el.toast.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.toast.hidden = true; }, 2600); }
 function setDock(kind, html) {
   el.keys.hidden = kind !== 'keys'; el.choices.hidden = kind !== 'choices'; el.actions.hidden = kind !== 'actions';
-  if (kind === 'keys') okReady();
+  if (kind === 'keys') { okReady(); el.keys.classList.toggle('xk', !!RUN && RUN.kind === 'level' && RUN.wid === 'x'); }
   if (kind === 'choices') el.choices.innerHTML = html;
   if (kind === 'actions') el.actions.innerHTML = html;
 }
@@ -2013,16 +2185,35 @@ function fitQ() {
 function setFb(html, cls) { const fb = $('#fb'); if (fb) { fb.className = 'fb ' + (cls || ''); fb.innerHTML = html; } }
 function shakeBox(cls) { const bx = $('#box'); if (!bx) return; bx.classList.remove('shake'); void bx.offsetWidth; bx.classList.add('shake'); if (cls) bx.classList.add(cls); }
 // Un minus singur conteaza ca nimic scris (testul cu agenti, 2026-10-07).
-const blank = s => !s || s === MINUS;
+// La fel un răspuns care se termină cu un semn („2x +”): nu e gata, nu se trimite.
+const blank = s => !s || /[−+]\s*$/.test(s);
 function parseInput(s) { if (!s || s === MINUS) return NaN; return Number(s.replace(MINUS, '-')); }
 // Răspunsul se verifică doar la OK: altfel un copil ar încerca numere până când unul e primit.
 function typeInto(k, allowMinus) {
   const r = RUN;
+  if (r.kind === 'level' && r.wid === 'x') return typeX(k);
   if (k === 'back') { r.input = r.input.slice(0, -1); r.tk = now(); return true; }
   if (k === 'minus') { if (!allowMinus) return false; r.input = r.input.charAt(0) === MINUS ? r.input.slice(1) : MINUS + r.input; r.tk = now(); return true; }
   if (/^\d$/.test(k)) { if (r.input.replace(MINUS, '').length >= 3) return false; r.input += k; r.tk = now(); return true; }
   return false;
 }
+// Calcule cu x: + și − se scriu între termeni, x² e un singur semn, iar Șterge scoate un semn întreg.
+function typeX(k) {
+  const r = RUN, s = r.input, end = s.slice(-1), set = v => { r.input = v; r.tk = now(); setFb(''); return true; };
+  if (k === 'back') return set(s.replace(/( [−+] |x²|.)$/, ''));
+  if (k === 'minus' || k === 'plus') {
+    const sg = k === 'plus' ? '+' : MINUS;
+    if (!s || s === MINUS) return k === 'plus' ? false : set(s ? '' : MINUS);
+    return set(s.replace(/ [−+] $/, '') + ' ' + sg + ' ');
+  }
+  if (s.length >= 18) return false;
+  if (k === 'x') return end === 'x' || end === '²' ? false : set(s + 'x');
+  if (k === 'x2') return end === '²' ? false : set(end === 'x' ? s + '²' : s + X2);   // x, apoi x² = se răzgândește
+  if (!/^\d$/.test(k)) return false;
+  if (end === 'x' || end === '²') { setFb(k === '2' && end === 'x' ? 'Pentru x la pătrat ai tasta x².' : 'Numărul se scrie înaintea lui x, de exemplu 3x.', 'info'); return false; }
+  return /\d{3}$/.test(s) ? false : set(s + k);
+}
+const PART_MSG = 'E egal, dar nu ai terminat. Calculează până la capăt.';
 // Timpul unui răspuns se oprește la ultima cifră scrisă, nu la apăsarea pe OK.
 const typedAt = r => (r.tk && r.tk >= r.t0 ? r.tk : now());
 function okReady() { el.keys.classList.toggle('ready', !!(RUN && RUN.input)); }
@@ -2115,7 +2306,7 @@ function levelNext() {
   if (e.L) { r.wid = e.L.wid; r.li = e.L.idx; }   // runda zilei: fiecare calcul are nivelul lui
   if (e.mode === 'demo') { r.phase = 'demo'; r.demo = 0; }
   else if (e.mode === 'fill') { r.phase = 'fill'; startFill(e.blanks); }
-  else { r.phase = 'solo'; armTruc(soloTruc, () => levelSubmit('ok'), fastOf(lvOf(r), e.it) + 3000); }
+  else { r.phase = 'solo'; armTruc(soloTruc, () => levelSubmit('ok'), fastOf(lvOf(r), e.it) + (r.wid === 'x' ? 10000 : 3000)); }   // cu x scrie mai mult, deci are mai mult timp
   renderLevel(); updateBar(); updatePts();
 }
 /* Trucul vine singur după 10 secunde fără răspuns (profesorul, 2026-10-14: fără butoanele „Truc” și „Nu știu”;
@@ -2133,6 +2324,7 @@ function armTruc(fire, send, ms) {
     if (document.hidden) { setTimeout(tick, 1000); return; }
     const wait = Math.max(r.t0, r.tk || 0) + lim - now();
     if (r.locked || wait > 50) { setTimeout(tick, Math.max(wait, 300)); return; }
+    if (r.wid === 'x' && r.input.length > 1 && blank(r.input)) { setTimeout(tick, 1000); return; }   // „2x +”: încă scrie, nu-i șterge răspunsul
     if (!blank(r.input)) send(); else fire();
   };
   setTimeout(tick, lim);
@@ -2151,7 +2343,7 @@ function startFill(blanks) {
   r.fill = { vals: it.slots.map((s, i) => (i < g ? s.v : null)), st: it.slots.map((s, i) => (i < g ? 'given' : 'blank')), active: -1, tries: 0, perfect: true, just: -1 };
   fillActivate();
 }
-function fillActivate() { const r = RUN, f = r.fill, i = f.st.indexOf('blank'); f.active = i; f.tries = 0; r.input = ''; if (i >= 0) f.st[i] = 'active'; }
+function fillActivate() { const r = RUN, f = r.fill, i = f.st.indexOf('blank'); f.active = i; f.tries = 0; f.trap = ''; r.input = ''; if (i >= 0) f.st[i] = 'active'; }
 function rowsHTML(it, v) { return '<div class="steps">' + it.rows.map(row => '<p class="row">' + rowInner(it, row, v) + '</p>').join('') + '</div>'; }
 function rowInner(it, row, v) {
   return row.map(tok => {
@@ -2170,6 +2362,7 @@ const dispVal = (sl, val) => (sl.kind === 'choice' ? esc(String(val)) : fmt(val)
 function qhead(it, done) { return '<div class="qhead"><span>' + it.q + '</span><span class="eqs">=</span><span class="box' + (done ? ' ok pop' : ' wait') + '" id="qbox">' + (done ? fmt(it.ans) : '?') + '</span></div>'; }
 function renderLevel() {
   const r = RUN, L = lvOf(r);
+  el.stage.classList.toggle('xs', r.wid === 'x');
   el.keys.classList.remove('off'); el.keys.classList.toggle('nominus', !minusOK(r.wid));
   if (r.phase === 'vec') { renderVec(); return; }
   if (r.phase === 'intro') { el.stage.innerHTML = levelIntroHTML(r, L); setDock('actions', introButtons(L)); return; }
@@ -2178,7 +2371,9 @@ function renderLevel() {
   if (r.phase === 'fill') {
     const f = r.fill, sl = f.active >= 0 ? it.slots[f.active] : null;
     el.stage.innerHTML = fillHTML(r, it);
-    if (sl && sl.kind === 'choice') setDock('choices', sl.opts.map((o, i) => '<button type="button" data-act="choice" data-i="' + i + '">' + esc(cap(o)) + '</button>').join(''));
+    // pe telefoane mici, tastatura cu x ascundea căsuța: ecranul coboară singur până la mesaj
+    if (r.wid === 'x') requestAnimationFrame(() => { const fb = $('#fb'); if (fb) fb.scrollIntoView({ block: 'nearest' }); });
+    if (sl && sl.kind === 'choice') setDock('choices', sl.opts.map((o, i) => '<button type="button" data-act="choice" data-i="' + i + '">' + esc(r.wid === 'x' ? o : cap(o)) + '</button>').join(''));
     else { setDock('keys'); if (!sl) el.keys.classList.add('off'); }
     return;
   }
@@ -2234,7 +2429,7 @@ function demoStep() {
 function skipDemos() { const r = RUN; if (!r) return; while (r.plan[r.i + 1] && r.plan[r.i + 1].mode === 'demo') r.i++; levelNext(); }
 function fillHTML(r, it) {
   const f = r.fill, sl = f.active >= 0 ? it.slots[f.active] : null, done = f.active < 0;
-  const ask = sl ? (f.tries ? '<div class="helpbox">' + esc(sl.help || sl.ask) + '</div>' : esc(sl.ask)) : '';
+  const ask = sl ? (f.tries ? '<div class="helpbox">' + esc(f.trap || sl.help || sl.ask) + '</div>' : esc(sl.ask)) : '';
   return '<div class="lvl"><span class="tag">' + (r.entry.helpMode ? 'Cu truc: completează pașii' : 'Completează căsuțele') + '</span>' + qhead(it, done) +
     rowsHTML(it, { vals: f.vals, st: f.st, input: r.input, just: f.just }) + '<div class="ask2" id="ask">' + ask + '</div><div class="fb" id="fb"></div></div>';
 }
@@ -2242,7 +2437,7 @@ function updateActiveSlot() { const s = el.stage.querySelector('.slot.active'); 
 function fillKey(k) {
   const r = RUN, f = r.fill; if (f.active < 0) return;
   const sl = r.entry.it.slots[f.active]; if (sl.kind !== 'num') return;
-  if (k === 'ok') { if (!blank(r.input)) { if (parseInput(r.input) === sl.v) slotRight(); else slotWrong(); } return; }
+  if (k === 'ok') { if (!blank(r.input)) { if (typeof sl.v === 'number' && /x/.test(r.input)) { setFb('Aici scrii doar un număr, fără x.', 'info'); return; } const j = judge(r.input, sl.v); if (j === 'ok') slotRight(); else if (j === 'part') setFb(PART_MSG, 'info'); else slotWrong(); } return; }
   if (!typeInto(k, minusOK(r.wid))) return;
   updateActiveSlot();
 }
@@ -2264,6 +2459,7 @@ function slotRight() {
 function slotWrong() {
   const r = RUN, f = r.fill, i = f.active, sl = r.entry.it.slots[i];
   f.tries++; f.perfect = false;
+  if (i === f.st.length - 1) f.trap = trapOf(r.entry.it, r.input);   // greșeala tipică are explicația ei
   if (f.tries >= 2) {
     f.vals[i] = sl.v; f.st[i] = 'helped'; f.just = i; SFX.soft(); r.input = ''; r.locked = true;
     renderLevel(); f.just = -1; el.keys.classList.add('off');
@@ -2297,6 +2493,7 @@ function soloHTML(r, it, L) {
 function lfixHTML(r, it) {
   const vals = it.slots.map(s => s.v), st = it.slots.map(() => 'shown');
   return '<div class="learn"><div class="zrow">' + zeroMini() + '<span class="tag">' + r.fixMsg + '</span></div><div class="lc' + (r.covered ? ' covered' : '') + '" id="lc"><div class="eq">' + it.q + ' = ' + (r.lastWrong ? '<s>' + esc(r.lastWrong) + '</s>' : '') + '<span class="ans">' + fmt(it.ans) + '</span></div>' +
+    (r.trap ? '<div class="helpbox">' + esc(r.trap) + '</div>' : '') +
     '<div class="lbody">' + rowsHTML(it, { vals, st }) + (it.vis && it.rows.length < 3 ? visSVG(it.vis, true) : '') + '</div></div>' +
     '<div class="cover"><span class="small muted">Acoperă și scrie:</span><div class="q sm"><span class="qt">' + it.q + '</span><span class="eqs">=</span><span class="box empty" id="box"></span></div></div><div class="fb" id="fb"></div></div>';
 }
@@ -2311,8 +2508,9 @@ const FIX_MSGS = ['Nu-i nimic. Uite cum se face:', 'Aproape. Hai să vedem pași
 function levelSubmit(kind) {
   const r = RUN; if (!r || r.locked || (r.phase !== 'solo' && r.phase !== 'fix')) return;
   const e = r.entry, it = e.it, L = lvOf(r);
-  if (kind !== 'skip' && blank(r.input)) return;
-  const correct = kind !== 'skip' && parseInput(r.input) === it.ans;
+  if (kind !== 'skip' && blank(r.input)) { if (r.input.length > 1) setFb('După semn mai lipsește ceva.', 'info'); return; }
+  const j = kind === 'skip' ? 'no' : judge(r.input, it.ans), correct = j === 'ok';
+  if (j === 'part') { setFb(PART_MSG, 'info'); shakeBox(); return; }   // nu e greșit: îl lasă să termine
   if (r.phase === 'fix') {
     if (correct) { SFX.ok(); const bx = $('#box'); if (bx) bx.classList.add('ok'); r.locked = true; later(levelNext, 450); }
     else { SFX.soft(); shakeBox(); r.input = ''; updateBox(); r.covered = false; const lc = $('#lc'); if (lc) lc.classList.remove('covered'); setFb('Mai uită-te o dată, apoi scrie.', 'info'); }
@@ -2328,6 +2526,7 @@ function levelSubmit(kind) {
     const pts = ptsOf(r, 10 + (fast ? 5 : 0)); S.xp += pts; r.stats.xp += pts;
     const bx = $('#box'); if (bx) bx.classList.add(fast ? 'fast' : 'ok');
     save(); reward(true, fast, pts, bx, L.praise);
+    if (/(^|[^\d])1x/.test(r.input)) { setFb('Corect! În loc de 1x scriem doar x.', 'good'); r.locked = true; later(levelNext, 1900); return; }
     r.locked = true; later(levelNext, fast ? 650 : 850);
     return;
   }
@@ -2335,6 +2534,7 @@ function levelSubmit(kind) {
   if (r.extra < 3) { r.plan.splice(Math.min(r.plan.length, r.i + 4), 0, { mode: 'solo', it: e.it, extra: true, L: e.L }); r.extra++; }
   save();
   r.lastWrong = kind === 'skip' ? '' : r.input;
+  r.trap = kind === 'skip' ? '' : trapOf(it, r.input);
   r.fixMsg = kind === 'skip' ? 'Bine că ai zis. Uite cum se face:' : pick(FIX_MSGS);
   // La tablă îl ajută vecinii (7 · 7 și 7 · 9); la celelalte vede pașii rezolvați.
   const xy = r.wid === 'mul' ? mulXY(it.q) : null;
@@ -2547,7 +2747,7 @@ function renderTest() {
   if (r.phase === 'intro') {
     const p = S.test.partial && (S.test.partial.at || S.test.partial.n) ? S.test.partial : null;
     el.stage.innerHTML = '<div class="intro card"><span class="tag">Testul de pornire</span><h2>' + (p ? 'Continuăm testul' : 'Hai să vedem ce știi deja') + '</h2>' +
-      '<p>Calcule din toate cele 6 lumi: adunări și scăderi, tabla, numere mari, împărțiri, numere negative și ordinea operațiilor. Câte 2 calcule din fiecare nivel. Cam 10–15 minute. Poți face pauză: data viitoare continui de unde ai rămas.</p>' +
+      '<p>Calcule din 6 lumi: adunări și scăderi, tabla, numere mari, împărțiri, numere negative și ordinea operațiilor. Câte 2 calcule din fiecare nivel. Cam 10–15 minute. Poți face pauză: data viitoare continui de unde ai rămas.</p>' +
       '<p>Scrii rezultatul și apeși <b>OK</b>. Dacă nu știi, scrie ce crezi. E în regulă: așa aflăm de unde începi. Dacă greșești la două niveluri la rând într-o lume, trecem la lumea următoare.</p>' +
       '<label class="small" for="nume">Numele tău (apare doar în raportul pe care îl trimiți):</label><input class="name" id="nume" type="text" autocomplete="given-name" maxlength="30" value="' + esc(S.name || '') + '"></div>';
     setDock('actions', btn('tbegin', p ? 'Continuăm' : 'Începem testul', true));
@@ -2617,7 +2817,7 @@ function finishTest() {
 function testResultsHTML() {
   const res = S.test.res;
   return '<div class="legend"><span><i class="sw s3"></i>știi</span><span><i class="sw s2"></i>știi, dar încet</span><span><i class="sw s1"></i>de învățat</span><span><i class="sw"></i>netestat</span></div>' +
-    WORLDS.map(w => '<section class="card"><h3>' + w.name + '</h3><div class="chips">' + w.levels.filter(L => !L.boss).map(L => { const v = res[L.id] || '-'; return '<span class="chip ' + ({ k: 'k', s: 's', x: 'x' }[v] || 'u') + '">' + L.name + '</span>'; }).join('') + '</div></section>').join('');
+    TEST_WORLDS.map(w => '<section class="card"><h3>' + w.name + '</h3><div class="chips">' + w.levels.filter(L => !L.boss).map(L => { const v = res[L.id] || '-'; return '<span class="chip ' + ({ k: 'k', s: 's', x: 'x' }[v] || 'u') + '">' + L.name + '</span>'; }).join('') + '</div></section>').join('');
 }
 function renderTestDone(rankUp) {
   // Corect și încet tot înseamnă că știe (2026-10-27): le numără pe amândouă, iar viteza o spune separat.
@@ -3093,6 +3293,8 @@ document.addEventListener('keydown', e => {
   if (/^[0-9]$/.test(k)) { handleKey(k); e.preventDefault(); }
   else if (k === 'Backspace') { handleKey('back'); e.preventDefault(); }
   else if (k === '-' || k === 'Subtract') { handleKey('minus'); e.preventDefault(); }
+  else if (RUN.wid === 'x' && (k === 'x' || k === 'X')) { handleKey('x'); e.preventDefault(); }
+  else if (RUN.wid === 'x' && k === '+') { handleKey('plus'); e.preventDefault(); }
   else if (k === 'Enter') { e.preventDefault(); if (RUN.phase === 'intro') { const bt = el.stage.querySelector('[data-act="begin"],[data-act="go"]'); if (bt) bt.click(); } else handleKey('ok'); }
   else if (k === 'Escape') quit();
 });

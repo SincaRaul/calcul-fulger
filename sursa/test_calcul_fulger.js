@@ -60,9 +60,33 @@ for (const mode of ['mul', 'div', 'add']) for (const f of CF.FAM) for (let rep =
   q.pre.concat(q.post).forEach(l => checkLine(l, w));
 }
 
+// Expresiile cu x: le calculează cu x = 2, 5 și −3, fără să folosească nimic din joc.
+function evalX(e, x) {
+  let j = String(e).replace(/\s/g, '').replace(/−/g, '-').replace(/·/g, '*').replace(/x²/g, 'P').replace(/x/g, 'V');
+  j = j.replace(/([0-9PV])(?=[PV(])/g, '$1*').replace(/P/g, '(' + x * x + ')').replace(/V/g, '(' + x + ')');
+  if (!j || !/^[\d+\-*().]+$/.test(j)) return null;
+  try { return Function('"use strict";return (' + j + ')')(); } catch (err) { return null; }
+}
+const XS = [2, 5, -3], sameX = (a, b) => XS.every(x => evalX(a, x) !== null && evalX(a, x) === evalX(b, x));
+function checkLineX(line, where) {
+  const s = strip(line).replace(/[a-zăâîșț]{2,}/gi, ';');
+  (s.match(/[0-9x²\s+−·()=]+/g) || []).forEach(run => {
+    if (run.indexOf('=') < 0 || /^\s*x = \d+\s*$/.test(run)) return;   // „Pentru x = 3” nu e o egalitate de verificat
+    const parts = run.split('=').map(p => p.trim()).filter(Boolean); if (parts.length < 2) return;
+    ok(parts.every(p => sameX(p, parts[0])), where + ': fals „' + run.trim() + '” în „' + strip(line) + '”');
+  });
+}
+
 // ---- 2. toate nivelurile: fiecare pas, fiecare căsuță ----
 function checkItem(it, where, wid) {
-  ok(evalExpr(it.q) === it.ans, where + ': întrebarea ' + it.q + ' nu dă ' + it.ans);
+  const X = wid === 'x', line = X ? checkLineX : (l, w) => checkLine(prep(l), w);
+  if (X) {
+    ok(typeof it.ans === 'string' && sameX(it.q, it.ans), where + ': întrebarea ' + it.q + ' nu dă ' + it.ans);
+    ok(CF.judge(it.ans, it.ans) === 'ok', where + ': răspunsul scris ca în joc nu e primit');
+    ok(it.ans.length <= 18, where + ': răspunsul nu încape la scris');
+    ok(it.traps.length >= 2, where + ': prea puține capcane');
+    it.traps.forEach(tr => { ok(CF.judge(tr[0], it.ans) === 'no' && !sameX(tr[0], it.ans), where + ': capcana ' + tr[0] + ' e chiar răspunsul'); ok(CF.trapOf(it, tr[0]), where + ': capcana ' + tr[0] + ' nu are explicație'); line(tr[1], where + ' capcana ' + tr[0]); });
+  } else ok(evalExpr(it.q) === it.ans, where + ': întrebarea ' + it.q + ' nu dă ' + it.ans);
   const n = it.slots.length, last = it.slots[n - 1];
   ok(n >= 1 && last.kind === 'num' && last.v === it.ans, where + ': ultima căsuță nu e răspunsul');
   const seen = [];
@@ -73,14 +97,14 @@ function checkItem(it, where, wid) {
   }));
   ok(seen.join(',') === it.slots.map((s, i) => i).join(','), where + ': căsuțele nu apar o dată fiecare, în ordine (' + seen.join(',') + ')');
   const val = i => (it.slots[i].kind === 'choice' ? String(it.slots[i].v) : fmt(it.slots[i].v));
-  it.rows.forEach((row, ri) => checkLine(prep(row.map(tok => (typeof tok === 'string' ? tok : val(tok.s !== undefined ? tok.s : tok.m))).join('')), where + ' rândul ' + (ri + 1)));
+  it.rows.forEach((row, ri) => line(row.map(tok => (typeof tok === 'string' ? tok : val(tok.s !== undefined ? tok.s : tok.m))).join(''), where + ' rândul ' + (ri + 1)));
   it.slots.forEach((s, i) => {
     if (s.kind === 'choice') ok(s.opts.indexOf(s.v) >= 0 && s.opts.length === 2, where + ': alegerea ' + i);
     else ok(strip(s.why).indexOf(fmt(s.v)) >= 0, where + ': explicația căsuței ' + i + ' nu spune ' + fmt(s.v) + ': „' + s.why + '”');
     ok(s.ask && s.why, where + ': căsuța ' + i + ' fără întrebare sau explicație');
     ok(!states(s.ask, s.v), where + ': întrebarea dă răspunsul: „' + s.ask + '”');
     ok(!states(s.help, s.v), where + ': ajutorul dă răspunsul: „' + s.help + '”');
-    [s.why, s.ask, s.help].forEach(t => checkLine(prep(t), where + ' căsuța ' + i));
+    [s.why, s.ask, s.help].forEach(t => t && line(t, where + ' căsuța ' + i));
   });
   const v = it.vis;
   if (wid === 'mul') ok(v && v.t === 'dots' && v.r * v.g.reduce((a, b) => a + b, 0) === it.ans, where + ': desenul cu puncte');
@@ -97,13 +121,24 @@ let nLevels = 0, nItems = 0;
 CF.WORLDS.forEach(w => w.levels.forEach((L, li) => {
   nLevels++;
   ok(L.name && L.rule && L.ex && L.short && L.fast > 0, w.id + ' nivelul ' + (li + 1) + ': lipsesc texte');
-  checkLine(prep(L.rule), w.id + ' ' + L.id + ' regula');
+  if (w.id === 'x') checkLineX(L.rule, 'x ' + L.id + ' regula'); else checkLine(prep(L.rule), w.id + ' ' + L.id + ' regula');
   for (let rep = 0; rep < 40; rep++) {
     const pool = L.pool();
     pool.slice(0, 40).forEach(p => { const it = L.make(p); nItems++; checkItem(it, w.id + ' ' + L.id + ' „' + it.q + '”', w.id); });
   }
 }));
-ok(nLevels === 39, 'sunt ' + nLevels + ' niveluri, nu 39');
+ok(nLevels === 45, 'sunt ' + nLevels + ' niveluri, nu 45');
+// calcule cu x: ce primește și ce nu primește jocul
+[['2x + 6', '2x + 6', 'ok'], ['6 + 2x', '2x + 6', 'ok'], ['x² + 6', '2x + 6', 'no'], ['2x + 3', '2x + 6', 'no'], ['x + x', '2x', 'part'], ['1x', 'x', 'ok'], ['x', 'x', 'ok'], ['x + x + 6', '2x + 6', 'part'],
+  ['2x + 6 + 0', '2x + 6', 'part'], ['0', '0', 'ok'], ['0x', '0', 'part'], ['x − x', '0', 'part'], ['3 − x', '−x + 3', 'ok'], ['−x + 3', '3 − x', 'ok'], ['−x − 3', '−x + 3', 'no'], ['x²', '2x', 'no'], ['2x', 'x²', 'no'], ['2x +', '2x', 'no'], ['', '0', 'no'],
+  ['2x² + 6x', '2x² + 6x', 'ok'], ['6x + 2x²', '2x² + 6x', 'ok'], ['8', 8, 'ok'], ['−8', -8, 'ok'], ['8x', 8, 'no'], ['2', '2x', 'no']]
+  .forEach(t => ok(CF.judge(t[0], t[1]) === t[2], 'verificarea: „' + t[0] + '” pentru ' + t[1] + ' dă ' + CF.judge(t[0], t[1]) + ', nu ' + t[2]));
+// fiecare nivel cu x are toate formele lui, iar greșeala elevilor (x² + 6 la 2(x + 3)) primește explicație
+for (let rep = 0; rep < 300; rep++) {
+  const it = CF.LVK.x3.make(), m = /^(\d)\(x \+ (\d)\)$/.exec(it.q); if (m) ok(/x² înseamnă x · x/.test(CF.trapOf(it, 'x² + ' + m[1] * m[2])), 'x² + ' + m[1] * m[2] + ' la ' + it.q);
+  const d = id => CF.LVK[id].demos().map(x => x.q);
+  ok(/x \+ x$/.test(d('x1')[0]) && /^\d?x \+ \d \+ \d?x/.test(d('x1')[1]) && /^−\(/.test(d('x5')[0]) && /^\d+ − \(x/.test(d('x5')[1]), 'exemplele cu x');
+}
 // tabla lui n cuprinde toate calculele n·2 … n·9
 [2, 4, 8, 9, 5, 3, 6, 7].forEach(n => { const L = CF.WORLDK.mul.levels.find(x => x.id === 'mul' + n), got = new Set(); L.pool().forEach(p => got.add(L.make(p).ans)); ok(got.size === 8, 'tabla lui ' + n + ' nu are toate cele 8 calcule'); });
 // pătratele: 2 · 2 … 9 · 9, înainte de nivelul final; la tablă: 3 de completat, 12 singur
@@ -176,8 +211,10 @@ const lv8 = CF.WORLDK.add.levels[0], lv12 = CF.WORLDK.mul.levels[0], boss = CF.W
 // ---- 4b. lumile se deschid după harta de dependențe (2026-10-14) ----
 {
   const s = CF.blankState(); CF.setS(s);
-  ok(CF.WORLDS.map(w => w.id).join(',') === 'add,mul,big,div,neg,ord', 'ordinea lumilor: ' + CF.WORLDS.map(w => w.id).join(','));
+  ok(CF.WORLDS.map(w => w.id).join(',') === 'add,mul,big,div,neg,ord,x', 'ordinea lumilor: ' + CF.WORLDS.map(w => w.id).join(','));
   ok(CF.worldOpen('add') && ['mul', 'big', 'div', 'neg'].every(w => !CF.worldOpen(w)), 'la început e deschisă doar lumea adunărilor');
+  ok(CF.worldOpen('x') && CF.isUnlocked('x', 0) && !CF.isUnlocked('x', 1) && CF.ctaPick().wid === 'add', 'lumea cu x e deschisă, dar butonul mare începe cu adunările');
+  ok(!CF.testList().some(t => t.wid === 'x'), 'lumea cu x nu intră în testul de pornire');
   ok(!CF.isUnlocked('mul', 0) && CF.nextLevel('mul') === -1, 'o lume închisă nu are niveluri deschise');
   const addB = CF.WORLDK.add.levels[CF.WORLDK.add.levels.length - 1];
   let r = CF.recordLevel(addB, 15, 15);
